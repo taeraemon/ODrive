@@ -60,6 +60,12 @@ void Encoder::setup() {
     if(mode_ & MODE_FLAG_ABS){
         abs_spi_cs_pin_init();
 
+        // [Argos] Clear any error flag latched before the CS pin was driven
+        // (the pin floats until this point during boot).
+        if (mode_ == MODE_SPI_ABS_AMS) {
+            ams_errfl_stage_ = 1;
+        }
+
         if (axis_->controller_.config_.anticogging.pre_calibrated) {
             axis_->controller_.anticogging_valid_ = true;
         }
@@ -528,6 +534,15 @@ void Encoder::decode_hall_samples() {
 bool Encoder::abs_spi_start_transaction() {
     if (mode_ & MODE_FLAG_ABS){
         if (Stm32SpiArbiter::acquire_task(&spi_task_)) {
+            if (mode_ == MODE_SPI_ABS_AMS) {
+                // 0x4001: read ERRFL (even parity). 0xFFFF: read ANGLECOM.
+                if (ams_errfl_stage_ == 1) {
+                    abs_spi_dma_tx_[0] = 0x4001;
+                    ams_errfl_stage_ = 2;
+                } else {
+                    abs_spi_dma_tx_[0] = 0xFFFF;
+                }
+            }
             spi_task_.ncs_gpio = abs_spi_cs_gpio_;
             spi_task_.tx_buf = (uint8_t*)abs_spi_dma_tx_;
             spi_task_.rx_buf = (uint8_t*)abs_spi_dma_rx_;
@@ -538,6 +553,7 @@ bool Encoder::abs_spi_start_transaction() {
             
             spi_arbiter_->transfer_async(&spi_task_);
         } else {
+            spi_acquire_fail_count_++;
             return false;
         }
     }
@@ -562,15 +578,54 @@ uint8_t cui_parity(uint16_t v) {
 void Encoder::abs_spi_cb(bool success) {
     uint16_t pos;
 
+    if (success) { // success callbacks only come from the SPI3 DMA-complete ISR
+        uint16_t t = sample_TIM13();
+        spi_cb_time_ = t;
+        if (t > spi_cb_time_max_) {
+            spi_cb_time_max_ = t;
+        }
+    }
+
     if (!success) {
+        spi_cb_fail_count_++;
+        if (ams_errfl_stage_ >= 2) {
+            ams_errfl_stage_ = 1; // ERRFL sequence broken, retry it
+        }
         goto done;
     }
 
     switch (mode_) {
         case MODE_SPI_ABS_AMS: {
             uint16_t rawVal = abs_spi_dma_rx_[0];
+            spi_last_raw_ = rawVal;
+
+            // Replies are pipelined: each frame returns the result of the
+            // previous command.
+            if (ams_errfl_stage_ == 2) {
+                // reply to the command sent before the ERRFL read
+                ams_errfl_stage_ = 3;
+                goto done;
+            }
+            if (ams_errfl_stage_ == 3) {
+                // reply to the ERRFL read; reading it cleared EF
+                ams_errfl_stage_ = 0;
+                spi_errfl_read_count_++;
+                if (!ams_parity(rawVal)) {
+                    spi_last_errfl_ = rawVal & 0x3fff;
+                }
+                goto done;
+            }
+
             // check if parity is correct (even) and error flag clear
-            if (ams_parity(rawVal) || ((rawVal >> 14) & 1)) {
+            if (ams_parity(rawVal)) {
+                spi_parity_error_count_++;
+                goto done;
+            }
+            if ((rawVal >> 14) & 1) {
+                spi_ef_count_++;
+                if (ams_errfl_stage_ == 0) {
+                    ams_errfl_stage_ = 1;
+                }
                 goto done;
             }
             pos = rawVal & 0x3fff;
@@ -602,6 +657,9 @@ void Encoder::abs_spi_cb(bool success) {
     }
 
     pos_abs_ = pos;
+    if (abs_spi_pos_updated_) {
+        spi_unconsumed_count_++;
+    }
     abs_spi_pos_updated_ = true;
     if (config_.pre_calibrated) {
         is_ready_ = true;
@@ -733,7 +791,15 @@ bool Encoder::update() {
         case MODE_SPI_ABS_CUI: 
         case MODE_SPI_ABS_AEAT:
         case MODE_SPI_ABS_MA732: {
+            {
+                uint16_t t = sample_TIM13();
+                spi_update_time_ = t;
+                if (t < spi_update_time_min_) {
+                    spi_update_time_min_ = t;
+                }
+            }
             if (abs_spi_pos_updated_ == false) {
+                spi_miss_count_++;
                 // Low pass filter the error
                 spi_error_rate_ += current_meas_period * (1.0f - spi_error_rate_);
                 if (spi_error_rate_ > 0.05f) {

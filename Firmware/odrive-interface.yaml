@@ -1295,6 +1295,25 @@ interfaces:
         type: int32
         doc: The last (valid) position from an absolute encoder, if used.
       spi_error_rate: readonly float32
+      spi_cb_fail_count: {type: readonly uint32, doc: '[Argos] SPI transfers the arbiter reported as failed.'}
+      spi_acquire_fail_count: {type: readonly uint32, doc: '[Argos] Samples skipped because the previous transfer was still pending.'}
+      spi_parity_error_count: {type: readonly uint32, doc: '[Argos] Replies with bad parity.'}
+      spi_ef_count: {type: readonly uint32, doc: '[Argos] AS5047P replies with the error flag set.'}
+      spi_errfl_read_count: {type: readonly uint32, doc: '[Argos] AS5047P ERRFL reads performed (each clears the error flag).'}
+      spi_last_raw: {type: readonly uint16, doc: '[Argos] Last raw 16-bit SPI reply.'}
+      spi_last_errfl: {type: readonly uint16, doc: '[Argos] Last AS5047P ERRFL (bit0 FRERR, bit1 INVCOMM, bit2 PARERR).'}
+      spi_miss_count: {type: readonly uint32, doc: '[Argos] Encoder updates that found no new SPI sample.'}
+      spi_unconsumed_count: {type: readonly uint32, doc: '[Argos] SPI samples overwritten before the encoder update used them.'}
+      spi_cb_time: {type: readonly uint16, doc: '[Argos] Last SPI completion time in TIM13 ticks (84 MHz) within the control period.'}
+      spi_cb_time_max: {type: readonly uint16, doc: '[Argos] Latest SPI completion time seen since boot (TIM13 ticks).'}
+      spi_update_time: {type: readonly uint16, doc: '[Argos] Last encoder update time in TIM13 ticks within the control period.'}
+      spi_update_time_min: {type: readonly uint16, doc: '[Argos] Earliest encoder update time seen since boot (TIM13 ticks).'}
+      spi_arbiter_bus_reset: {type: readonly uint32, c_getter: 'spi_arbiter_->stats_.bus_reset', doc: '[Argos] SPI3 DMA/SPI forced back to idle after an error or timeout (shared).'}
+      spi_arbiter_start_fail: {type: readonly uint32, c_getter: 'spi_arbiter_->stats_.start_fail', doc: '[Argos] SPI3 transfers that could not be started (shared by both axes and DRV8301).'}
+      spi_arbiter_error_cb: {type: readonly uint32, c_getter: 'spi_arbiter_->stats_.error_cb', doc: '[Argos] SPI3 HAL error callbacks (shared).'}
+      spi_arbiter_timeout: {type: readonly uint32, c_getter: 'spi_arbiter_->stats_.timeout', doc: '[Argos] Blocking SPI3 transfers that timed out and were aborted (shared).'}
+      spi_arbiter_last_hal_error: {type: readonly uint32, c_getter: 'spi_arbiter_->stats_.last_hal_error', doc: '[Argos] hspi3 ErrorCode at the last error (shared).'}
+      spi_arbiter_double_enqueue: {type: readonly uint32, c_getter: 'spi_arbiter_->stats_.double_enqueue', doc: '[Argos] Tasks enqueued while still queued (ignored, shared).'}
       config:
         c_is_class: False
         attributes:

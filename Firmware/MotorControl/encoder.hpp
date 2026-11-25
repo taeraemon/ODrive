@@ -137,6 +137,33 @@ public:
     void abs_spi_cb(bool success);
     void abs_spi_cs_pin_init();
     bool abs_spi_pos_updated_ = false;
+
+    // [Argos] AS5047P error-flag recovery. The sensor sets EF (bit 14) after a
+    // framing/command error and keeps it set in every reply until ERRFL
+    // (0x0001) is read. 0.5.6 never read ERRFL, so one bad frame could make
+    // every later sample invalid until the sensor was power-cycled.
+    // 0 idle, 1 ERRFL read requested, 2 ERRFL command sent, 3 next reply is ERRFL
+    volatile uint8_t ams_errfl_stage_ = 0;
+
+    // [Argos] Read-only SPI diagnostics
+    uint32_t spi_cb_fail_count_ = 0;      // arbiter reported failed transfer
+    uint32_t spi_acquire_fail_count_ = 0; // previous transfer still pending at sample time
+    uint32_t spi_parity_error_count_ = 0; // reply failed parity
+    uint32_t spi_ef_count_ = 0;           // reply had AS5047P error flag set
+    uint32_t spi_errfl_read_count_ = 0;   // ERRFL reads performed (each clears EF)
+    uint16_t spi_last_raw_ = 0;           // last raw 16-bit reply
+    uint16_t spi_last_errfl_ = 0;         // last ERRFL content (bit0 FRERR, bit1 INVCOMM, bit2 PARERR)
+    // [Argos] Timing margin between SPI completion and the encoder update in
+    // the control loop, in TIM13 ticks (84 MHz, counted from the start of the
+    // control period). If completions land after the update, samples are
+    // consumed one period late or missed; this decides whether the SPI clock
+    // can be slowed down.
+    uint32_t spi_miss_count_ = 0;        // update() found no new sample
+    uint32_t spi_unconsumed_count_ = 0;  // a new sample overwrote one update() never used
+    uint16_t spi_cb_time_ = 0;           // last completion time
+    uint16_t spi_cb_time_max_ = 0;
+    uint16_t spi_update_time_ = 0;       // last encoder update time
+    uint16_t spi_update_time_min_ = 0xffff;
     Mode mode_ = MODE_INCREMENTAL;
     Stm32Gpio abs_spi_cs_gpio_;
     uint32_t abs_spi_cr1;

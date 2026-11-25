@@ -84,11 +84,38 @@ public:
      */
     void on_complete();
 
+    /**
+     * @brief Error method to be called from HAL_SPI_ErrorCallback.
+     * [Argos] 0.5.6 had no error path: an SPI/DMA error left the task at the
+     * head of the queue forever and stalled every SPI3 user until reboot.
+     */
+    void on_error();
+
+    // [Argos] Read-only diagnostics (exposed via encoder.spi_arbiter_*).
+    struct Stats {
+        uint32_t start_fail = 0;     // start() refused (HAL busy/error), task failed
+        uint32_t error_cb = 0;       // HAL_SPI_ErrorCallback hits
+        uint32_t timeout = 0;        // blocking transfer() timed out and was aborted
+        uint32_t last_hal_error = 0; // hspi->ErrorCode at the last error
+        uint32_t double_enqueue = 0; // a task was enqueued while still queued (ignored)
+        uint32_t bus_reset = 0;      // DMA/SPI forced back to idle (error or timeout)
+    };
+    Stats stats_;
+
 private:
     bool start();
-    
+    // [Argos] Pops the head task, raises CS, reports `success`, then starts
+    // the next queued task (failing it too if it cannot start).
+    // If `expected` is given, pops only when it is still the head.
+    void finish_head(bool success, SpiTask* expected = nullptr);
+    void start_queue();
+    bool abort_task(SpiTask* task);
+    void reset_bus();
+
     SPI_HandleTypeDef* hspi_;
-    SpiTask* task_list_ = nullptr;
+    SpiTask* volatile task_list_ = nullptr;
+    volatile bool active_ = false;   // [Argos] head transfer is claimed/in flight
+    volatile bool starting_ = false; // [Argos] start() of the head is in progress
 };
 
 #endif // __STM32_SPI_ARBITER_HPP

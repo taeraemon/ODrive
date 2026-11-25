@@ -466,6 +466,14 @@ void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *hspi) {
     }
 }
 
+// [Argos] 0.5.6 did not override this weak callback, so any SPI3/DMA error
+// stalled the arbiter queue (encoder + DRV8301) until reboot.
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi) {
+    if (hspi == &hspi3) {
+        spi3_arbiter.on_error();
+    }
+}
+
 void TIM5_IRQHandler(void) {
     COUNT_IRQ(TIM5_IRQn);
     pwm0_input.on_capture();
