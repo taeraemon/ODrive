@@ -158,6 +158,10 @@ void CANSimple::do_command(Axis& axis, const can_Message_t& msg) {
         case MSG_GET_CONTROLLER_ERROR:
             get_controller_error_callback(axis);
             break;
+        case MSG_GET_TEMPERATURE:
+            if (msg.rtr || msg.len == 0)
+                get_temperature_callback(axis);
+            break;
         default:
             break;
     }
@@ -361,6 +365,22 @@ bool CANSimple::get_bus_voltage_current_callback(const Axis& axis) {
     static_assert(sizeof(float) == sizeof(ibus_));
     can_setSignal<float>(txmsg, vbus_voltage, 0, 32, true);
     can_setSignal<float>(txmsg, ibus_, 32, 32, true);
+
+    return canbus_->send_message(txmsg);
+}
+
+// Power stage and motor temperature [degC], floats. NaN: no reading yet, or no motor thermistor configured.
+bool CANSimple::get_temperature_callback(const Axis& axis) {
+    can_Message_t txmsg;
+
+    txmsg.id = axis.config_.can.node_id << NUM_CMD_ID_BITS;
+    txmsg.id += MSG_GET_TEMPERATURE;
+    txmsg.isExt = axis.config_.can.is_extended;
+    txmsg.len = 8;
+
+    const auto& motor_thermistor = axis.motor_.motor_thermistor_;
+    can_setSignal<float>(txmsg, axis.motor_.fet_thermistor_.temperature_, 0, 32, true);
+    can_setSignal<float>(txmsg, motor_thermistor.config_.enabled ? motor_thermistor.temperature_ : NAN, 32, 32, true);
 
     return canbus_->send_message(txmsg);
 }
