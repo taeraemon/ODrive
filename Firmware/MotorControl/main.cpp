@@ -183,6 +183,34 @@ bool ODrive::save_configuration(void) {
     return success;
 }
 
+// Argos (CAN 0x01F save): save_configuration, but a failure does not reboot and says why (2026-12-18: one board rebooted on
+// every save and stored nothing). Returns 0 when it saved (it reboots, so the caller never sees it), else the step that
+// failed: 1 prepare_store, 2 first pass, 3 start_store (NVM_start_write: erase, allocation table), 4 second pass (NVM_write),
+// 5 finish_store (CRC, NVM_commit), 9 a motor armed. *flash_error: HAL_FLASH_GetError() | FLASH->SR << 16 after it.
+uint8_t argos_save_configuration(uint32_t* flash_error) {
+    uint8_t step = 0;
+    CRITICAL_SECTION() {
+        size_t config_size = 0;
+        if (std::any_of(axes.begin(), axes.end(), [](auto& axis){ return axis.motor_.is_armed_; }))
+            step = 9;
+        else if (!config_manager.prepare_store())
+            step = 1;
+        else if (!config_write_all())
+            step = 2;
+        else if (!config_manager.start_store(&config_size))
+            step = 3;
+        else if (!config_write_all())
+            step = 4;
+        else if (!config_manager.finish_store())
+            step = 5;
+        if (step == 0)
+            NVIC_SystemReset();  // as save_configuration: missed interrupts during the flash erase
+        *flash_error = HAL_FLASH_GetError() | (FLASH->SR << 16);
+        config_manager.store_state = ConfigManager::kStoreStateIdle;  // a later save may try again
+    }
+    return step;
+}
+
 void ODrive::erase_configuration(void) {
     NVM_erase();
 

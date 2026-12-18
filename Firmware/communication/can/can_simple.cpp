@@ -398,8 +398,11 @@ bool CANSimple::get_temperature_callback(const Axis& axis) {
 //                  else the board saves or reboots without a reply
 //   4 bytes        the value to write, little endian (a write takes sizeof(the property) of them)
 // Reply, same CAN id: u16 this board's json_crc, the request's word | ENDPOINT_FAILED (other JSON, no such property,
-// one wider than 4 bytes, a refused save), the value after the operation (4 bytes, zero padded).
+// one wider than 4 bytes, a refused save), the value after the operation (4 bytes, zero padded). A save that failed
+// answers with u8 the step (main.cpp argos_save_configuration), u8 the HAL flash error, u16 FLASH->SR.
 // Function endpoints (erase_configuration, enter_dfu_mode, ...) are never reached: properties only.
+uint8_t argos_save_configuration(uint32_t* flash_error);  // main.cpp
+
 static constexpr uint16_t ENDPOINT_ID = 0x1FFF, ENDPOINT_FAILED = 0x2000, ENDPOINT_WRITE = 0x4000, ENDPOINT_SAVE = 0x8000;
 
 bool CANSimple::endpoint_callback(const Axis& axis, const can_Message_t& msg) {
@@ -414,7 +417,13 @@ bool CANSimple::endpoint_callback(const Axis& axis, const can_Message_t& msg) {
         bool armed = std::any_of(axes.begin(), axes.end(), [](auto& a) { return a.motor_.is_armed_; });
         if (!armed && !(word & ENDPOINT_WRITE) && id == 1)
             odrv.enter_dfu_mode();                                              // does not return
-        ok = !armed && !(word & ENDPOINT_WRITE) && id == 0 && odrv.save_configuration();  // reboots when it saved
+        ok = false;
+        if (!(word & ENDPOINT_WRITE) && id == 0) {  // reboots when it saved; else the reply says why (value: the step,
+            uint32_t flash_error = 0;               // the HAL flash error, FLASH->SR's low 16 bits)
+            now[0] = argos_save_configuration(&flash_error);
+            now[1] = uint8_t(flash_error);
+            now[2] = uint8_t(flash_error >> 16), now[3] = uint8_t(flash_error >> 24);
+        }
     } else if (ok) {
         ok = id != 0 && fibre::is_property_endpoint(id);
         if (ok && (word & ENDPOINT_WRITE)) {
