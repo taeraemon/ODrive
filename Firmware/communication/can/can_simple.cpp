@@ -392,8 +392,10 @@ bool CANSimple::get_temperature_callback(const Axis& axis) {
 // board's config: brake resistor, DC bus limits; 2026-12-18), and save the configuration.
 // Request, a data frame of 8 bytes:
 //   u16 json_crc   this build's interface JSON (the USB packet trailer): a host with other endpoint ids is refused
-//   u16 word       endpoint id (bits 0-12, the ids of that JSON) | ENDPOINT_WRITE | ENDPOINT_SAVE (id 0: save_configuration,
-//                  refused while a motor is armed, else the board saves and reboots without a reply)
+//   u16 word       endpoint id (bits 0-12, the ids of that JSON) | ENDPOINT_WRITE, or ENDPOINT_SAVE with id 0:
+//                  save_configuration, id 1: reboot into the DFU bootloader with the DIP switch at RUN (enter_dfu_mode;
+//                  user 2026-12-18: flash over USB without touching the switch). Both refused while a motor is armed,
+//                  else the board saves or reboots without a reply
 //   4 bytes        the value to write, little endian (a write takes sizeof(the property) of them)
 // Reply, same CAN id: u16 this board's json_crc, the request's word | ENDPOINT_FAILED (other JSON, no such property,
 // one wider than 4 bytes, a refused save), the value after the operation (4 bytes, zero padded).
@@ -409,7 +411,10 @@ bool CANSimple::endpoint_callback(const Axis& axis, const can_Message_t& msg) {
     uint8_t now[8] = {};
     bool ok = crc == fibre::json_crc_;
     if (ok && (word & ENDPOINT_SAVE)) {
-        ok = id == 0 && !(word & ENDPOINT_WRITE) && odrv.save_configuration();  // reboots when it saved
+        bool armed = std::any_of(axes.begin(), axes.end(), [](auto& a) { return a.motor_.is_armed_; });
+        if (!armed && !(word & ENDPOINT_WRITE) && id == 1)
+            odrv.enter_dfu_mode();                                              // does not return
+        ok = !armed && !(word & ENDPOINT_WRITE) && id == 0 && odrv.save_configuration();  // reboots when it saved
     } else if (ok) {
         ok = id != 0 && fibre::is_property_endpoint(id);
         if (ok && (word & ENDPOINT_WRITE)) {
