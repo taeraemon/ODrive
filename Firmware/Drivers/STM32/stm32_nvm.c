@@ -334,8 +334,10 @@ int NVM_start_write(size_t length) {
     if (length > target->n_data - target->n_reserved)
         return -1;
 
-    // make room for the new data
-    if (length > target->n_data - target->index)
+    // Argos: always write from the start of a freshly erased sector (it holds only data that was already replaced).
+    // 2026-12-18: one board's saves into sector 11 behind earlier data reset the board and stored nothing, while a
+    // save into the freshly erased sector 11 worked. Costs one erase per save (10k cycles; saves are rare).
+    if (target->index != target->n_reserved)
         if ((status = erase(target)))
             return status;
 
