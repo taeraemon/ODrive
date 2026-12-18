@@ -61,6 +61,18 @@ bool endpoint_handler(int idx, cbufptr_t* input_buffer, bufptr_t* output_buffer)
     }
 }
 
+// Argos (CAN 0x01F): properties only. A function endpoint runs its function when it is handled, so CAN must not reach it.
+bool is_property_endpoint(int idx) {
+    switch (idx) {
+[%- for endpoint in endpoints %]
+[%- if (endpoint.function.name == 'exchange' or endpoint.function.name == 'read') and endpoint.in_bindings | list == ['obj'] %]
+        case [[endpoint.id]]: return true;
+[%- endif %]
+[%- endfor %]
+        default: return false;
+    }
+}
+
 bool is_endpoint_ref_valid(endpoint_ref_t endpoint_ref) {
     if (endpoint_ref.json_crc != json_crc_) {
         return false;

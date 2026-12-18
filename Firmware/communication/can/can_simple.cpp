@@ -162,6 +162,9 @@ void CANSimple::do_command(Axis& axis, const can_Message_t& msg) {
             if (msg.rtr || msg.len == 0)
                 get_temperature_callback(axis);
             break;
+        case MSG_ENDPOINT:
+            endpoint_callback(axis, msg);
+            break;
         default:
             break;
     }
@@ -382,6 +385,56 @@ bool CANSimple::get_temperature_callback(const Axis& axis) {
     can_setSignal<float>(txmsg, axis.motor_.fet_thermistor_.temperature_, 0, 32, true);
     can_setSignal<float>(txmsg, motor_thermistor.config_.enabled ? motor_thermistor.temperature_ : NAN, 32, 32, true);
 
+    return canbus_->send_message(txmsg);
+}
+
+// Argos 0x01F: read or write any property of the board, as odrivetool does over USB (0.5.6 CAN has no command for the
+// board's config: brake resistor, DC bus limits; 2026-12-18), and save the configuration.
+// Request, a data frame of 8 bytes:
+//   u16 json_crc   this build's interface JSON (the USB packet trailer): a host with other endpoint ids is refused
+//   u16 word       endpoint id (bits 0-12, the ids of that JSON) | ENDPOINT_WRITE | ENDPOINT_SAVE (id 0: save_configuration,
+//                  refused while a motor is armed, else the board saves and reboots without a reply)
+//   4 bytes        the value to write, little endian (a write takes sizeof(the property) of them)
+// Reply, same CAN id: u16 this board's json_crc, the request's word | ENDPOINT_FAILED (other JSON, no such property,
+// one wider than 4 bytes, a refused save), the value after the operation (4 bytes, zero padded).
+// Function endpoints (erase_configuration, enter_dfu_mode, ...) are never reached: properties only.
+static constexpr uint16_t ENDPOINT_ID = 0x1FFF, ENDPOINT_FAILED = 0x2000, ENDPOINT_WRITE = 0x4000, ENDPOINT_SAVE = 0x8000;
+
+bool CANSimple::endpoint_callback(const Axis& axis, const can_Message_t& msg) {
+    if (msg.rtr || msg.len != 8)
+        return false;
+    uint16_t crc = can_getSignal<uint16_t>(msg, 0, 16, true);
+    uint16_t word = can_getSignal<uint16_t>(msg, 16, 16, true);
+    uint16_t id = word & ENDPOINT_ID;
+    uint8_t now[8] = {};
+    bool ok = crc == fibre::json_crc_;
+    if (ok && (word & ENDPOINT_SAVE)) {
+        ok = id == 0 && !(word & ENDPOINT_WRITE) && odrv.save_configuration();  // reboots when it saved
+    } else if (ok) {
+        ok = id != 0 && fibre::is_property_endpoint(id);
+        if (ok && (word & ENDPOINT_WRITE)) {
+            uint8_t old[8];
+            fibre::cbufptr_t in{msg.buf + 4, msg.buf + 8};
+            fibre::bufptr_t out{old, old + sizeof old};
+            ok = fibre::endpoint_handler(id, &in, &out);
+        }
+        if (ok) {
+            fibre::cbufptr_t in{msg.buf, msg.buf};    // no input: a read
+            fibre::bufptr_t out{now, now + sizeof now};
+            ok = fibre::endpoint_handler(id, &in, &out);
+            size_t n = sizeof now - out.size();
+            ok = ok && n >= 1 && n <= 4;
+        }
+    }
+
+    can_Message_t txmsg;
+    txmsg.id = axis.config_.can.node_id << NUM_CMD_ID_BITS;
+    txmsg.id += MSG_ENDPOINT;
+    txmsg.isExt = axis.config_.can.is_extended;
+    txmsg.len = 8;
+    can_setSignal<uint16_t>(txmsg, fibre::json_crc_, 0, 16, true);
+    can_setSignal<uint16_t>(txmsg, ok ? word : uint16_t(word | ENDPOINT_FAILED), 16, 16, true);
+    memcpy(txmsg.buf + 4, now, 4);
     return canbus_->send_message(txmsg);
 }
 

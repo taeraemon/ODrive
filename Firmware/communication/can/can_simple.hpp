@@ -38,6 +38,7 @@ class CANSimple {
         MSG_GET_ADC_VOLTAGE,
         MSG_GET_CONTROLLER_ERROR,
         MSG_GET_TEMPERATURE,  // 0x01E, Argos addition (not in the official 0.5.6)
+        MSG_ENDPOINT,         // 0x01F, Argos addition: any property, as over USB (can_simple.cpp endpoint_callback)
         MSG_CO_HEARTBEAT_CMD = 0x700,  // CANOpen NMT Heartbeat  SEND
     };
 
@@ -66,6 +67,7 @@ class CANSimple {
     bool get_sensorless_estimates_callback(const Axis& axis);
     bool get_bus_voltage_current_callback(const Axis& axis);
     bool get_temperature_callback(const Axis& axis);
+    bool endpoint_callback(const Axis& axis, const can_Message_t& msg);
     // msg.rtr bit must NOT be set
     bool get_adc_voltage_callback(const Axis& axis, const can_Message_t& msg);
 
